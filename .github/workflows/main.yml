@@ -1,0 +1,62 @@
+name: Render June and the Sun (20x parallel)
+on:
+  workflow_dispatch:
+
+env:
+  SKILL: tech-unlocked-usa-3d-cartoon
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip bundle
+        run: unzip -qo studio_bundle.zip
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg gcc unzip
+          python3 -m pip install --break-system-packages --quiet numpy pillow scipy
+      - name: Compile renderer
+        run: gcc -O3 -ffast-math -shared -fPIC "$SKILL/engine/r3d.c" -o "$SKILL/engine/r3d.so" -lm
+      - name: Render part ${{ matrix.part }}
+        run: python3 "$SKILL/june/render.py" chunk ${{ matrix.part }} 20
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: ${{ env.SKILL }}/june/out/part_*.mp4
+          retention-days: 7
+
+  stitch:
+    needs: render
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip bundle
+        run: unzip -qo studio_bundle.zip
+      - name: Install ffmpeg
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+      - uses: actions/download-artifact@v4
+        with:
+          path: parts
+          pattern: part-*
+          merge-multiple: true
+      - name: Join parts and add sound
+        run: |
+          test "$(ls parts/part_*.mp4 | wc -l)" -eq 20
+          for f in parts/part_*.mp4; do echo "file '$PWD/$f'"; done | sort > list.txt
+          ffmpeg -v error -y -f concat -safe 0 -i list.txt -i "$SKILL/june/mix.m4a" -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart June_and_the_Sun_1080p.mp4
+          ffprobe -v error -show_entries format=duration:stream=codec_type,width,height -of compact June_and_the_Sun_1080p.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: final-video
+          path: June_and_the_Sun_1080p.mp4
+          retention-days: 14
